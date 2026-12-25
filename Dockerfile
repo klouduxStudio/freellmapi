@@ -96,7 +96,7 @@ RUN --network=none chown root:root /app/server/data \
 
 # Deliberately last of the runtime layers: the SHA changes on every commit, and
 # an ARG/ENV above the COPYs invalidates the cache for all of them on each build.
-ARG FREELLMAPI_COMMIT_SHA
+ARG FREELLMAPI_COMMIT_SHA=""
 ENV FREELLMAPI_COMMIT_SHA=${FREELLMAPI_COMMIT_SHA}
 
 # Runs as root so docker-entrypoint.sh can chown a root-owned volume mount on
