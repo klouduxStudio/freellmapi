@@ -179,6 +179,7 @@ instead of duplicated.
 {
   "admin": { "email": "ops@example.com", "password": "change-me-min-8-chars" },
   "license": "premium license key from freellmapi.co",
+  "unifiedApiKey": "freellmapi-choose-your-own-24-chars-or-more",
   "keys": [
     { "platform": "groq", "key": "gsk_...", "label": "main" },
     { "platform": "google", "key": "AIza...", "enabled": true }

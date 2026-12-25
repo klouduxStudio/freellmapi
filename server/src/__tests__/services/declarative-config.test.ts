@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { initDb, getDb, getSetting, setSetting } from '../../db/index.js';
+import { initDb, getDb, getSetting, setSetting, getUnifiedApiKey, regenerateUnifiedKey } from '../../db/index.js';
 import { applyDeclarativeConfig, applyDeclarativeConfigFromEnv, activateConfiguredLicense } from '../../services/declarative-config.js';
 import { getRoutingStrategy } from '../../services/router.js';
 import { userCount, verifyCredentials } from '../../services/auth.js';
@@ -338,6 +338,37 @@ describe('declarative config admin', () => {
       admin: { email: 'a@b.co', password: 'short' },
     })).toThrow(/invalid declarative config/);
     expect(userCount()).toBe(0);
+  });
+});
+
+describe('declarative config unifiedApiKey', () => {
+  const PINNED = 'freellmapi-pinned-key-for-tests-0123456789';
+
+  it('pins the unified API key and reapplies it after a regenerate', () => {
+    const original = getUnifiedApiKey();
+    expect(original).not.toBe(PINNED);
+
+    applyDeclarativeConfig({ unifiedApiKey: PINNED });
+    expect(getUnifiedApiKey()).toBe(PINNED);
+
+    regenerateUnifiedKey();
+    expect(getUnifiedApiKey()).not.toBe(PINNED);
+
+    applyDeclarativeConfig({ unifiedApiKey: PINNED });
+    expect(getUnifiedApiKey()).toBe(PINNED);
+  });
+
+  it('leaves the unified API key alone when the entry is omitted', () => {
+    const before = getUnifiedApiKey();
+    applyDeclarativeConfig({ routing: { strategy: 'balanced' } });
+    expect(getUnifiedApiKey()).toBe(before);
+  });
+
+  it('rejects short or whitespace-containing keys at schema validation', () => {
+    const before = getUnifiedApiKey();
+    expect(() => applyDeclarativeConfig({ unifiedApiKey: 'too-short' })).toThrow(/invalid declarative config/);
+    expect(() => applyDeclarativeConfig({ unifiedApiKey: 'has a space in it but is long enough' })).toThrow(/invalid declarative config/);
+    expect(getUnifiedApiKey()).toBe(before);
   });
 });
 
