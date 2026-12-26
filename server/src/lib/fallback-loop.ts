@@ -42,6 +42,9 @@ import {
   getCooldownDecisionForLimit,
   getSoonestCooldownExpiry,
   getPausedKeysSummary,
+  summarizePausedRoutes,
+  type PausedKeysSummary,
+  type PausedRoute,
   getPaymentRequiredCooldownMs,
   getModelForbiddenCooldownMs,
   learnLimitFromError,
@@ -1357,6 +1360,20 @@ export interface ExhaustionContext {
   // Set (to the failure count) when the circuit-breaker guardrail stopped the
   // loop; renders as a 503 instead of a rate-limit exhaustion.
   breakerFails?: number;
+  // The routes this request tried or could have used. Set when routing ran dry,
+  // so the paused-keys message leaves out keys that cannot serve it (#2653).
+  pausedRoutes?: readonly PausedRoute[];
+}
+
+/** Paused keys and retry time for a 429: this request's own routes when known,
+ *  otherwise every paused key. */
+function pausedKeysFor(routes: readonly PausedRoute[] | undefined): { paused: PausedKeysSummary; retryAtMs?: number } {
+  if (routes) {
+    const paused = summarizePausedRoutes(routes);
+    return { paused, retryAtMs: paused.soonestResumeAtMs ?? undefined };
+  }
+  const paused = getPausedKeysSummary();
+  return { paused, retryAtMs: paused.soonestResumeAtMs ?? getSoonestCooldownExpiry() ?? undefined };
 }
 
 // Attempt classes that mean "this candidate is unavailable until a KNOWN time"
@@ -1528,8 +1545,7 @@ export function exhaustedRetryError(lastError: any, maxRetries?: number, ctx?: E
   // 429 only when EVERY candidate is unavailable until a known time (or the
   // caller gave us no per-attempt classes to aggregate — the legacy shape).
   if (attempts.length === 0 || everyAttempt(UNAVAILABLE_UNTIL_KNOWN_TIME)) {
-    const paused = getPausedKeysSummary();
-    const retryAtMs = paused.soonestResumeAtMs ?? getSoonestCooldownExpiry() ?? undefined;
+    const { paused, retryAtMs } = pausedKeysFor(ctx?.pausedRoutes);
     const message = formatPausedKeysMessage(paused.pausedKeyCount, retryAtMs, {
       timedOut: ctx?.timedOut,
       budgetMs: ctx?.budgetMs,
@@ -1609,13 +1625,13 @@ function classifyRoutingDiagLine(line: string): RoutingDiagClass {
   if (l.includes('< estimated')) return 'too_large';
   const monthlyReasons = l.match(/key\(s\) — (.*)$/)?.[1];
   if (monthlyReasons?.split(', ').every(reason => /^monthly-budget-cap:\d+$/.test(reason))) return 'monthly_budget';
-  // A model with one key that cannot serve it (scope, other endpoint) and one
+  // A model with one key that cannot serve it (for example, no provider for its address) and one
   // that is only cooling down still has capacity that recovers by itself:
-  // time-bound, not config. Without this, "custom-key-mismatch:1, cooldown:1"
+  // time-bound, not config. Without this, "no-resolved-provider:1, cooldown:1"
   // read as config, and an image request whose only vision model was
   // rate-limited came back as no_vision_model (#2061).
   if (monthlyReasons?.split(', ').some(reason => TIME_BOUND_REASON.test(reason) && !reason.startsWith('monthly-budget-cap'))) return 'time_bound';
-  if (/no provider registered|no enabled\+healthy key|no usable key|decrypt-error|no-resolved-provider|custom-key-mismatch/.test(l)) return 'config';
+  if (/no provider registered|no enabled\+healthy key|no usable key|decrypt-error|no-resolved-provider/.test(l)) return 'config';
   if (TIME_BOUND_REASON.test(l)) return 'time_bound';
   return 'other';
 }
@@ -1650,13 +1666,28 @@ export function failoverDeadEndNote(routeErr: any, strictPinnedModel?: string): 
  * How to report that no provider key can serve a request. A missing key is not
  * fixed by waiting, and coding agents resend a 503 (Codex up to 30 times) before
  * they show its message, so it is a 400 (#2569). A key that is only failing its
- * health check can come back by itself: that stays a retryable 503.
+ * health check can come back by itself: that stays a retryable 503. So does a key
+ * that worked before and now has a rejected check: only the third in a row turns
+ * it off. A key that never worked is a wrong key, and waiting does not fix it.
  */
 export function noProviderKeyError(): Pick<ExhaustionBody, 'kind' | 'status' | 'type' | 'code'> {
-  const mayRecover = getDb().prepare("SELECT 1 FROM api_keys WHERE enabled = 1 AND status = 'error' LIMIT 1").get() !== undefined;
+  const mayRecover = getDb().prepare("SELECT 1 FROM api_keys WHERE enabled = 1 AND (status = 'error' OR (status = 'invalid' AND last_healthy_at IS NOT NULL)) LIMIT 1").get() !== undefined;
   return mayRecover
     ? { kind: 'unavailable', status: 503, type: 'service_unavailable', code: 'no_providers_configured' }
     : { kind: 'bad_request', status: 400, type: 'invalid_request_error', code: 'no_providers_configured' };
+}
+
+/** "3 other vision models were skipped: 2 without tool support, 1 too small for this request." */
+function skippedVisionModelsNote(classes: readonly RoutingDiagClass[]): string | undefined {
+  const count = (cls: RoutingDiagClass) => classes.filter(c => c === cls).length;
+  const reasons = ([
+    [count('no_tools'), 'without tool support'],
+    [count('no_structured'), 'without JSON output support'],
+    [count('too_large'), 'too small for this request'],
+  ] as const).filter(([n]) => n > 0);
+  if (reasons.length === 0) return undefined;
+  const total = reasons.reduce((sum, [n]) => sum + n, 0);
+  return `${total} other vision model${total === 1 ? ' was' : 's were'} skipped: ${reasons.map(([n, why]) => `${n} ${why}`).join(', ')}.`;
 }
 
 export function routingExhaustionBody(routeErr: any): ExhaustionBody {
@@ -1753,11 +1784,17 @@ export function routingExhaustionBody(routeErr: any): ExhaustionBody {
   }
 
   if (classes.some(c => c === 'time_bound') && classes.every(c => c !== 'other')) {
-    const paused = getPausedKeysSummary();
-    const retryAtMs = paused.soonestResumeAtMs ?? getSoonestCooldownExpiry() ?? undefined;
-    const prefix = classes.includes('no_vision')
-      ? 'All vision-capable models are rate-limited:'
-      : undefined;
+    const { paused, retryAtMs } = pausedKeysFor(routeErr?.pausedRoutes);
+    // On an image request, text-only models are filtered first, so the other
+    // capability lines are all vision models. Name them: their keys look healthy
+    // on the Keys page, and waiting does not make them usable (#2653).
+    const isImageRequest = classes.includes('no_vision');
+    const note = isImageRequest ? skippedVisionModelsNote(classes) : undefined;
+    const prefix = !isImageRequest
+      ? undefined
+      : note
+        ? 'The vision-capable models that fit this request are rate-limited:'
+        : 'All vision-capable models are rate-limited:';
     return {
       kind: 'rate_limit',
       status: 429,
@@ -1767,6 +1804,7 @@ export function routingExhaustionBody(routeErr: any): ExhaustionBody {
       ...(paused.pausedKeyCount > 0 ? { pausedKeyCount: paused.pausedKeyCount, allReturnSameMinute: paused.allReturnSameMinute } : {}),
       message: formatPausedKeysMessage(paused.pausedKeyCount, retryAtMs, {
         prefix,
+        note,
         allReturnSameMinute: paused.allReturnSameMinute,
       }),
     };
@@ -1976,6 +2014,7 @@ async function runFallbackLoopAttempts(hooks: FallbackHooks, trace: RequestTrace
     : 0;
   const startedAt = Date.now();
   const attempts: AttemptRecord[] = hooks.attemptLog ?? [];
+  const attemptedRoutes: PausedRoute[] = [];
   const keyOrdinals = new Map<string, number>();
   const keyOrdinal = (route: RouteResult): number => {
     const key = `${route.platform}:${route.keyId}`;
@@ -2052,7 +2091,12 @@ async function runFallbackLoopAttempts(hooks: FallbackHooks, trace: RequestTrace
         return;
       }
       let exhaustion = lastError
-        ? exhaustedRetryError(lastError, undefined, { attempts })
+        ? exhaustedRetryError(lastError, undefined, {
+            attempts,
+            pausedRoutes: Array.isArray((routeErr as any)?.pausedRoutes)
+              ? [...attemptedRoutes, ...(routeErr as any).pausedRoutes]
+              : undefined,
+          })
         : routingExhaustionBody(routeErr);
       // The trail alone reads as "failover never moved to another provider"
       // (#2080). Say why it stopped: no other route was left to try.
@@ -2139,6 +2183,8 @@ async function runFallbackLoopAttempts(hooks: FallbackHooks, trace: RequestTrace
       );
       return;
     }
+
+    attemptedRoutes.push({ platform: route.platform, modelId: route.modelId, keyId: route.keyId });
 
     // Per-attempt trace record: pushed exactly once per dispatched attempt, on
     // whichever exit the attempt takes. startOffsetMs/durationMs bracket the
