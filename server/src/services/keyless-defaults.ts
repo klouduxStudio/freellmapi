@@ -5,7 +5,10 @@
 // fresh install opened on "No models configured". Now:
 //
 //  - A NEW install enables them itself, once, right after its first catalog
-//    sync. Only providers that install's catalog lists are enabled, and the
+//    sync — except providers whose models already ship in the binary, which
+//    are seeded at boot so the pre-sync window can still route (see
+//    seedBundledKeylessDefaultsAtBoot). Only providers that install's catalog
+//    lists are enabled by the sync, and the
 //    catalog server decides that per tier: Premium gets the live catalog, free
 //    installs get rows only once they are 30 days old. So a free install never
 //    gets a provider early, and a Premium one gets it straight away.
@@ -77,6 +80,45 @@ function addSentinelKey(db: Db, platform: string): void {
     INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
     VALUES (?, '', ?, ?, ?, 'unknown', 1)
   `).run(platform, encrypted, iv, authTag);
+}
+
+/**
+ * Seed, synchronously at boot, the no-key providers the bundled model tables
+ * already serve (today: Kilo's chat models ship in the binary).
+ *
+ * Without this, a new install has zero key rows until its first catalog sync
+ * (~10s boot delay + fetch), so every request in that window fails with
+ * "no provider key configured" — on ephemeral hosts (fresh container + fresh
+ * DB per instance) that window replays on every cold start. Seeding only
+ * platforms whose models already ship in the binary cannot leak a provider
+ * early: the catalog tier gate still decides when the rest arrive, and this
+ * deliberately leaves the state 'pending' so the first catalog sync still
+ * enables the full tier list via applyKeylessDefaults (which skips platforms
+ * that already have a key row, so this stays idempotent and never resets a
+ * row's status). Existing installs ('skip'/'done') are untouched, and a
+ * platform with any key row — e.g. a declarative-config entry with
+ * enabled:false — is left exactly as configured. Returns what it enabled.
+ */
+export function seedBundledKeylessDefaultsAtBoot(db: Db = getDb()): string[] {
+  if ((getSetting(SETTING_STATE) as State | undefined) !== 'pending') return [];
+  const keyless = keylessPlatforms();
+  const bundled = db.prepare(`
+    SELECT DISTINCT platform FROM models WHERE enabled = 1
+    UNION
+    SELECT DISTINCT platform FROM embedding_models WHERE enabled = 1
+  `).all() as { platform: string }[];
+  const existing = platformsWithKeys(db);
+  const hidden = dismissed();
+  // Same exclusion as applyKeylessDefaults: STT.ai upload is an explicit choice.
+  const toAdd = bundled.map(r => r.platform)
+    .filter(p => p !== 'sttai' && keyless.has(p) && !existing.has(p) && !hidden.has(p))
+    .sort();
+  if (toAdd.length === 0) return [];
+  db.transaction(() => {
+    for (const platform of toAdd) addSentinelKey(db, platform);
+  })();
+  console.log(`[keyless] boot: enabled ${toAdd.length} bundled no-key provider(s): ${toAdd.join(', ')}`);
+  return toAdd;
 }
 
 /**

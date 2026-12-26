@@ -13,6 +13,7 @@ import { installProcessSafetyNet } from './lib/process-safety-net.js';
 import { NodeScheduler } from './lib/scheduler.js';
 import { loadConfig } from './lib/config.js';
 import { applyDeclarativeConfigFromEnv } from './services/declarative-config.js';
+import { seedBundledKeylessDefaultsAtBoot } from './services/keyless-defaults.js';
 import { restoreDbBackupIfNeeded, startDbBackupPump } from './lib/db-backup.js';
 import { startBackupScheduler } from './services/backups.js';
 import { startRetentionSweep } from './services/request-retention.js';
@@ -48,6 +49,17 @@ async function main() {
   }
   initDb(config.dbPath ?? undefined);
   applyDeclarativeConfigFromEnv();
+  // Before listening: on a new install, enable the no-key providers whose
+  // models ship in the binary, so requests landing before the first catalog
+  // sync (~10s boot delay + fetch) can route instead of failing with "no
+  // provider key configured" — a window ephemeral hosts replay on every cold
+  // start. After declarative config so an explicit entry (e.g. enabled:false)
+  // wins. Best-effort: the catalog sync retries the full set regardless.
+  try {
+    seedBundledKeylessDefaultsAtBoot();
+  } catch (err: any) {
+    console.error(`[keyless] boot seeding failed (catalog sync will retry): ${err?.message ?? err}`);
+  }
   // After initDb: the unknown-model half of this check reads the catalog.
   warnOnRoutingOverrideDrift();
 
