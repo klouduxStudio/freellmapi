@@ -167,6 +167,21 @@ function getEncryptionKey(): Buffer {
 }
 
 /**
+ * Signing key for stateless dashboard session tokens (services/auth.ts),
+ * derived from the encryption key with a domain-separation label so the raw
+ * AES key is never used directly as an HMAC key and a signature can never be
+ * confused with any other use of the key. Every instance that shares the
+ * same ENCRYPTION_KEY derives the same signing key, which is what lets a
+ * session minted on one ephemeral container instance validate on another.
+ * Rotating ENCRYPTION_KEY therefore also invalidates all session tokens.
+ */
+export function deriveSessionSigningKey(): Buffer {
+  return crypto.createHmac('sha256', getEncryptionKey())
+    .update('freellmapi:dashboard-session-signing:v1')
+    .digest();
+}
+
+/**
  * A short, non-reversible identifier for the key currently in use.
  *
  * Database dumps record it in their header so a restore can tell, before it
