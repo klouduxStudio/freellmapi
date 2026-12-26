@@ -88,6 +88,11 @@ const PLATFORMS = [
   'apiverve',
   'sttai',
   'meldport',
+  'numes',
+  'pinecone',
+  'mixlayer',
+  'gonkabroker',
+  'nagaai',
   '60db',
   'rime',
   'typecast',
@@ -110,12 +115,13 @@ const PLATFORMS = [
   'brave',
   'outcrawl',
   'tinyfish',
+  'serpapi',
   'halx',
   'aisense',
   'classifierdev',
   'nutrient', 'tanod',
   'freeai',
-  'google', 'groq', 'cerebras', 'sail', 'electronhub', 'experiential', 'router9', 'septor', 'clod', 'speechify', 'blaze', 'lucidity', 'airforce', 'dreamprompting', 'waterfall', 'logfare', 'bai', 'radeon', 'nvidia', 'mistral',
+  'google', 'groq', 'cerebras', 'sail', 'electronhub', 'experiential', 'router9', 'septor', 'clod', 'speechify', 'blaze', 'lucidity', 'airforce', 'dreamprompting', 'waterfall', 'bai', 'radeon', 'nvidia', 'mistral',
   'openrouter', 'cohere', 'tavily', 'exa', 'firecrawl', 'linkup', 'parallel', 'keenable', 'cloudflare', 'zhipu', 'ollama',
   'kilo', 'pollinations', 'llm7', 'huggingface', 'opencode', 'ovh', 'agnes', 'reka', 'siliconflow',
   'routeway', 'bazaarlink', 'ainative', 'aion', 'anyapi', 'powertokens', 'cheapllm', 'llmkiwi', 'tokenreply', 'puter', 'requesty', 'navy', 'nara', 'sealion', 'orcarouter', 'unorouter', 'xkiro', 'modelscope',
@@ -1769,7 +1775,7 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
 });
 
 keysRouter.post('/import-selected', async (req: Request, res: Response) => {
-  const parsed = z.object({ keys: z.array(importKeySchema).max(100) }).safeParse(req.body);
+  const parsed = z.object({ keys: z.array(importKeySchema).max(10000) }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { message: parsed.error.issues.map(e => e.message).join(', ') } });
     return;
