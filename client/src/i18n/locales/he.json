@@ -74,7 +74,7 @@
     "reauthProxyTitle": "הזינו את הסיסמה כדי לשנות את הפרוקסי"
   },
   "common": {
-    "add": "Add",
+    "add": "הוספה",
     "save": "שמור",
     "saving": "מצילה...",
     "cancel": "ביטול",
@@ -191,6 +191,8 @@
     "injectSystemDateAlways": "Always",
     "readyOnlyModels": "להציג רק מודלים שיכולים לפעול עכשיו",
     "readyOnlyModelsHelp": "אפליקציות שטוענות את רשימת המודלים, כמו Open WebUI, יראו רק מודלים שיכולים לקבל בקשה כרגע. מודל יופיע שוב ברגע שיוכל. אפליקציה עדיין יכולה לבקש את הרשימה המלאה.",
+    "providerModels": "הצגת המודלים של כל ספק בנפרד",
+    "providerModelsHelp": "אפליקציות שטוענות את רשימת המודלים, כמו Open WebUI, רואות גם שמות כמו groq:llama-3.3-70b. בחרו שם כזה כדי להשתמש רק בספק הזה. השמות הרגילים נשארים ברשימה.",
     "keepPartialAnswers": "שמירת תשובות חלקיות",
     "keepPartialAnswersHelp": "אם ספק נכשל באמצע תשובת צ'אט בהזרמה, היא מסתיימת בטקסט שהתקבל עד כה ולא בשגיאה. רק עבור /v1/chat/completions.",
     "updateNowSlow": "זה לוקח יותר זמן מהרגיל. הדף ייטען מחדש בסיום."
@@ -672,6 +674,8 @@
     "claudeAliasesHint": "חשוף כינויי claude/<model> כדי שבורר המודלים של השער יוכל להציג את הקטלוג.",
     "allowedWebsitesTitle": "אתרים מורשים",
     "allowedWebsitesDesc": "האתרים האלה יכולים לקרוא לשרת הזה מהדפדפן. הם עדיין צריכים את מפתח ה-API שלך.",
+    "requestLimitTitle": "מגבלת בקשות",
+    "requestLimitDesc": "בקשות לדקה מכתובת IP אחת. 0 פירושו ללא מגבלה.",
     "mcpServer": "שרת MCP",
     "mcpServerHint": "חושף את נקודת הקצה /mcp ללקוחות סוכנים. התקנות חדשות מתחילות כשהוא כבוי.",
     "urlTokensTitle": "טוקני URL ניתנים לביטול",
@@ -1192,8 +1196,10 @@
     "activating": "מפעיל...",
     "keyHint": "המפתח שלך נמצא במייל הרכישה ובדף שלאחר התשלום. איבדת את זה?",
     "recoverKey": "שחזר את זה באתר",
-    "upsellTitle": "תצא לשידור חי ב-19 דולר בשנה",
+    "upsellTitle": "FreeLLMAPI Premium: 19$ לשנה",
     "upsellDescription": "דגמים חינמיים חדשים מהרגע שהם קיימים, במקום 30 יום לאחר מכן. מפתח אחד, כל מכשיר. בטל בכל עת; הנתב נשאר חופשי לנצח.",
+    "aheadLabel": "מודלים חדשים בפיד החי שעדיין אינם בקטלוג החינמי",
+    "ownKeys": "הבקשות ממשיכות להשתמש במפתחות הספקים שלכם ובמגבלות החינמיות של הספקים.",
     "goPremium": "גו פרימיום",
     "bundled": "חבילה",
     "planGeneric": "פרימיום"
@@ -1468,6 +1474,7 @@
     "creditsPerSearchOther": "{count} credits / search",
     "default": "Default",
     "makeDefault": "Make default",
+    "healthyKeys": "מפתחות תקינים: {healthy}/{total}",
     "premiumBadge": "Premium · free from {date}",
     "thisMonth": "{count} this month",
     "featureNews": "news",
