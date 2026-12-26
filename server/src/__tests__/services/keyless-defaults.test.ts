@@ -9,6 +9,7 @@ import {
   dismissAvailableKeylessProviders,
   enableAvailableKeylessProviders,
   keylessPlatformsInCatalog,
+  seedBundledKeylessDefaultsAtBoot,
 } from '../../services/keyless-defaults.js';
 
 // What the free (monthly) catalog lists today: the decision-only HAL-X / AI
@@ -94,6 +95,54 @@ describe('no-key providers by default (#1870)', () => {
     applyKeylessDefaults(FREE_CATALOG);
     const kilo = getDb().prepare("SELECT label, enabled FROM api_keys WHERE platform = 'kilo'").all();
     expect(kilo).toEqual([{ label: 'mine', enabled: 0 }]);
+  });
+
+  describe('boot seeding of bundled no-key providers (cold-start race)', () => {
+    it('a new install can route before any catalog sync: bundled keyless platforms get a usable sentinel', () => {
+      // Kilo's chat models ship in the bundled model table; OVH/AI Horde
+      // models only arrive with the catalog, so they must NOT be seeded early.
+      expect(seedBundledKeylessDefaultsAtBoot()).toEqual(['kilo']);
+      const kilo = getDb().prepare("SELECT enabled, status FROM api_keys WHERE platform = 'kilo'").all();
+      expect(kilo).toEqual([{ enabled: 1, status: 'unknown' }]);
+      expect(platforms()).toEqual(['kilo']);
+      // Still pending: the first catalog sync owns the full tier list.
+      expect(getSetting('keyless_defaults')).toBe('pending');
+    });
+
+    it('is idempotent and never resets an existing row', () => {
+      seedBundledKeylessDefaultsAtBoot();
+      getDb().prepare("UPDATE api_keys SET status = 'healthy' WHERE platform = 'kilo'").run();
+      expect(seedBundledKeylessDefaultsAtBoot()).toEqual([]);
+      expect(getDb().prepare("SELECT status FROM api_keys WHERE platform = 'kilo'").all())
+        .toEqual([{ status: 'healthy' }]);
+    });
+
+    it('the first catalog sync still enables the rest of the tier, without duplicating the seeded row', () => {
+      seedBundledKeylessDefaultsAtBoot();
+      expect(applyKeylessDefaults(FREE_CATALOG)).toEqual(['aihorde', 'ovh', 'parallel']);
+      expect(platforms()).toEqual(['aihorde', 'kilo', 'ovh', 'parallel']);
+      expect(getSetting('keyless_defaults')).toBe('done');
+    });
+
+    it('an existing install seeds nothing at boot', () => {
+      setSetting('keyless_defaults', 'skip');
+      expect(seedBundledKeylessDefaultsAtBoot()).toEqual([]);
+      expect(platforms()).toEqual([]);
+    });
+
+    it('a completed install does not re-add a provider the user removed', () => {
+      applyKeylessDefaults(FREE_CATALOG);
+      getDb().prepare("DELETE FROM api_keys WHERE platform = 'kilo'").run();
+      expect(seedBundledKeylessDefaultsAtBoot()).toEqual([]);
+      expect(platforms()).not.toContain('kilo');
+    });
+
+    it('respects an explicit opt-out row (e.g. declarative enabled:false)', () => {
+      getDb().prepare("INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled) VALUES ('kilo', '', 'x', 'y', 'z', 'unknown', 0)").run();
+      expect(seedBundledKeylessDefaultsAtBoot()).toEqual([]);
+      expect(getDb().prepare("SELECT enabled FROM api_keys WHERE platform = 'kilo'").all())
+        .toEqual([{ enabled: 0 }]);
+    });
   });
 
   describe('the Keys page notice for existing installs', () => {
