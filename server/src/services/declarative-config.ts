@@ -1,7 +1,7 @@
 import fs from 'fs';
 import { z } from 'zod';
 import type { Db } from '../db/types.js';
-import { getDb, getSetting } from '../db/index.js';
+import { getDb, getSetting, setSetting } from '../db/index.js';
 import { encrypt } from '../lib/crypto.js';
 import { resolveProvider } from '../providers/index.js';
 import { setCustomWeights, setRoutingStrategy, setKeySelectionStrategy } from './router.js';
@@ -126,6 +126,12 @@ const declarativeConfigSchema = z.object({
   // Premium license key (freellmapi.co). Same minimum as the dashboard's
   // POST /api/premium/key length gate.
   license: z.string().min(8).optional(),
+  // Pins the unified API key that clients send to the proxy. Without it the key
+  // is generated randomly with the database, so an install whose database is
+  // recreated on every deploy (ephemeral container storage) hands out a new key
+  // each time. Applied on every boot, so the declared value always wins over a
+  // dashboard "regenerate".
+  unifiedApiKey: z.string().regex(/^\S{24,}$/, 'must be at least 24 characters with no whitespace').optional(),
   keys: z.array(keySchema).optional(),
   customProviders: z.array(customProviderSchema).optional(),
   models: z.array(modelSchema).optional(),
@@ -581,6 +587,9 @@ export function applyDeclarativeConfig(input: unknown, source = 'inline'): Decla
       } else {
         warn('admin: a dashboard account already exists — entry ignored');
       }
+    }
+    if (parsed.data.unifiedApiKey) {
+      setSetting('unified_api_key', parsed.data.unifiedApiKey);
     }
     (parsed.data.keys ?? []).forEach((key, i) => {
       const warning = missingKeyWarning(key);
